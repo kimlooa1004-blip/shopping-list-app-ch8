@@ -112,6 +112,38 @@
     border: 1px solid #f3c6c2;
   }
   .status[hidden] { display: none; }
+
+  .account {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    margin: 0 0 14px;
+    padding: 8px 10px;
+    font-size: 13px;
+    border-radius: 6px;
+    background: #f6f7f9;
+    border: 1px solid #e3e5e9;
+  }
+  .account .who { color: #555; }
+  .account button {
+    padding: 6px 12px;
+    font-size: 13px;
+    border: 1px solid #d0d2d6;
+    border-radius: 6px;
+    background: #fff;
+    cursor: pointer;
+  }
+  .account button:hover { background: #eef0f3; }
+  #login { background: #24292f; color: #fff; border-color: #24292f; }
+  #login:hover { background: #3a4149; }
+  .account button[hidden] { display: none; }
+
+  form input:disabled, form button:disabled {
+    background: #f1f1f1;
+    color: #999;
+    cursor: not-allowed;
+  }
 </style>
 </head>
 <body>
@@ -120,6 +152,12 @@
   <h1>🛒 쇼핑 리스트</h1>
   <p class="count" id="count">전체 0개 · 남은 것 0개</p>
   <p class="status" id="status" hidden></p>
+
+  <div class="account">
+    <span class="who" id="who">로그인하지 않았습니다</span>
+    <button type="button" id="login">깃허브로 로그인</button>
+    <button type="button" id="logout" hidden>로그아웃</button>
+  </div>
 
   <form id="form">
     <input type="text" id="input" placeholder="살 물건을 입력하세요" maxlength="60" autocomplete="off">
@@ -139,14 +177,22 @@
 
   const supabase = createClient(SUPABASE_URL, SUPABASE_KEY);
 
+  // 로그인을 마친 뒤 깃허브가 사용자를 돌려보낼 주소.
+  // Supabase의 Authentication > URL Configuration에 이 주소를 넣어 두었음.
+  const REDIRECT_URL = "https://shopping-list-app-ch8-ten.vercel.app";
+
   const TABLE = "shop_items";
   const listEl = document.getElementById("list");
   const countEl = document.getElementById("count");
   const statusEl = document.getElementById("status");
   const formEl = document.getElementById("form");
   const inputEl = document.getElementById("input");
+  const whoEl = document.getElementById("who");
+  const loginEl = document.getElementById("login");
+  const logoutEl = document.getElementById("logout");
 
   let items = [];
+  let user = null;
 
   function showError(message) {
     statusEl.textContent = message;
@@ -258,12 +304,54 @@
     addItem(text);
   });
 
+  // 로그인 여부에 따라 계정 줄과 입력칸 상태를 맞춤
+  function renderAccount() {
+    const name =
+      user?.user_metadata?.user_name ??
+      user?.user_metadata?.preferred_username ??
+      user?.email ??
+      null;
+
+    whoEl.textContent = user ? `${name}(으)로 로그인했습니다` : "로그인하지 않았습니다";
+    loginEl.hidden = Boolean(user);
+    logoutEl.hidden = !user;
+
+    // 로그인하지 않으면 추가할 수 없음(DB 정책도 8.5.3.1목에서 같이 막음)
+    inputEl.disabled = !user;
+    formEl.querySelector("button[type=submit]").disabled = !user;
+    inputEl.placeholder = user ? "살 물건을 입력하세요" : "로그인하면 추가할 수 있습니다";
+  }
+
+  loginEl.addEventListener("click", async () => {
+    const { error } = await supabase.auth.signInWithOAuth({
+      provider: "github",
+      options: { redirectTo: REDIRECT_URL },
+    });
+    if (error) showError("로그인하지 못했습니다: " + error.message);
+  });
+
+  logoutEl.addEventListener("click", async () => {
+    const { error } = await supabase.auth.signOut();
+    if (error) showError("로그아웃하지 못했습니다: " + error.message);
+  });
+
+  // 로그인/로그아웃될 때마다 계정 줄과 목록을 다시 맞춤
+  supabase.auth.onAuthStateChange((_event, session) => {
+    user = session?.user ?? null;
+    renderAccount();
+    loadItems();
+  });
+
   // 실시간 구독: 다른 창이나 Table Editor에서 바뀌면 바로 다시 읽음
   supabase
     .channel("shop_items-changes")
     .on("postgres_changes", { event: "*", schema: "public", table: TABLE }, loadItems)
     .subscribe();
 
+  // 첫 화면: 지금 로그인 상태를 읽어 반영한 뒤 목록을 불러옴
+  const { data: { session } } = await supabase.auth.getSession();
+  user = session?.user ?? null;
+  renderAccount();
   loadItems();
 </script>
 
