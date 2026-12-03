@@ -101,12 +101,25 @@
     font-size: 14px;
   }
 </style>
+<style>
+  .status {
+    margin: 0 0 14px;
+    padding: 8px 10px;
+    font-size: 13px;
+    border-radius: 6px;
+    background: #fff4f4;
+    color: #b42318;
+    border: 1px solid #f3c6c2;
+  }
+  .status[hidden] { display: none; }
+</style>
 </head>
 <body>
 
 <div class="app">
   <h1>🛒 쇼핑 리스트</h1>
   <p class="count" id="count">전체 0개 · 남은 것 0개</p>
+  <p class="status" id="status" hidden></p>
 
   <form id="form">
     <input type="text" id="input" placeholder="살 물건을 입력하세요" maxlength="60" autocomplete="off">
@@ -116,109 +129,142 @@
   <ul id="list"></ul>
 </div>
 
-<script>
-  var STORAGE_KEY = "shopping-list";
-  var items = [];
+<script type="module">
+  import { createClient } from "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.118.0/+esm";
 
-  // 저장된 목록 불러오기
-  function load() {
-    try {
-      var saved = localStorage.getItem(STORAGE_KEY);
-      if (saved) {
-        var parsed = JSON.parse(saved);
-        if (Array.isArray(parsed)) items = parsed;
-      }
-    } catch (e) {
-      items = [];
-    }
+  // 공개(publishable) 키임. 누구나 볼 수 있는 값이고, 비밀 키는 여기에 넣지 않음.
+  // 데이터를 지키는 것은 이 키가 아니라 DB의 RLS 정책임(8.5절).
+  const SUPABASE_URL = "https://kmzmbjeburmbviroyvqx.supabase.co";
+  const SUPABASE_KEY = "sb_publishable_tID-R6-bMqhgbFGVslaMlw_TTTzI6Ep";
+
+  const supabase = createClient(SUPABASE_URL, SUPABASE_KEY);
+
+  const TABLE = "shop_items";
+  const listEl = document.getElementById("list");
+  const countEl = document.getElementById("count");
+  const statusEl = document.getElementById("status");
+  const formEl = document.getElementById("form");
+  const inputEl = document.getElementById("input");
+
+  let items = [];
+
+  function showError(message) {
+    statusEl.textContent = message;
+    statusEl.hidden = false;
   }
 
-  // 목록 저장하기
-  function save() {
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(items));
-    } catch (e) {
-      // 저장 실패해도 화면은 계속 동작함
-    }
+  function clearError() {
+    statusEl.hidden = true;
   }
 
-  // 화면 그리기
+  // DB에서 목록을 다시 읽어 화면을 그림
+  async function loadItems() {
+    const { data, error } = await supabase
+      .from(TABLE)
+      .select("id, text, done, created_at")
+      .order("created_at", { ascending: true });
+
+    if (error) {
+      showError("목록을 불러오지 못했습니다: " + error.message);
+      return;
+    }
+    clearError();
+    items = data ?? [];
+    render();
+  }
+
+  async function addItem(text) {
+    const { error } = await supabase.from(TABLE).insert({ text });
+    if (error) {
+      showError("추가하지 못했습니다: " + error.message);
+      return;
+    }
+    clearError();
+    await loadItems();
+  }
+
+  async function setDone(id, done) {
+    const { error } = await supabase.from(TABLE).update({ done }).eq("id", id);
+    if (error) {
+      showError("고치지 못했습니다: " + error.message);
+      await loadItems();
+      return;
+    }
+    clearError();
+    await loadItems();
+  }
+
+  async function removeItem(id) {
+    const { error } = await supabase.from(TABLE).delete().eq("id", id);
+    if (error) {
+      showError("지우지 못했습니다: " + error.message);
+      return;
+    }
+    clearError();
+    await loadItems();
+  }
+
+  // 항목 한 줄을 만듦. 핸들러는 위치(index)가 아니라 id로 행을 가리킴
+  function createRow(item) {
+    const li = document.createElement("li");
+    if (item.done) li.className = "done";
+
+    const box = document.createElement("input");
+    box.type = "checkbox";
+    box.checked = item.done;
+    box.addEventListener("change", () => setDone(item.id, box.checked));
+
+    const span = document.createElement("span");
+    span.className = "text";
+    span.textContent = item.text;   // textContent라서 입력이 HTML로 해석되지 않음
+
+    const del = document.createElement("button");
+    del.className = "del";
+    del.type = "button";
+    del.textContent = "삭제";
+    del.addEventListener("click", () => removeItem(item.id));
+
+    li.append(box, span, del);
+    return li;
+  }
+
+  function renderCount() {
+    const left = items.filter((it) => !it.done).length;
+    countEl.textContent = `전체 ${items.length}개 · 남은 것 ${left}개`;
+  }
+
   function render() {
-    var list = document.getElementById("list");
-    list.innerHTML = "";
+    listEl.replaceChildren();
 
     if (items.length === 0) {
-      var p = document.createElement("div");
-      p.className = "empty";
-      p.textContent = "아직 담은 물건이 없습니다.";
-      list.appendChild(p);
+      const empty = document.createElement("div");
+      empty.className = "empty";
+      empty.textContent = "아직 담은 물건이 없습니다.";
+      listEl.appendChild(empty);
+    } else {
+      for (const item of items) listEl.appendChild(createRow(item));
     }
 
-    for (var i = 0; i < items.length; i++) {
-      (function (index) {
-        var item = items[index];
-
-        var li = document.createElement("li");
-        if (item.done) li.className = "done";
-
-        // 체크
-        var box = document.createElement("input");
-        box.type = "checkbox";
-        box.checked = item.done;
-        box.addEventListener("change", function () {
-          items[index].done = box.checked;
-          save();
-          render();
-        });
-
-        // 이름
-        var span = document.createElement("span");
-        span.className = "text";
-        span.textContent = item.text;
-
-        // 삭제
-        var del = document.createElement("button");
-        del.className = "del";
-        del.type = "button";
-        del.textContent = "삭제";
-        del.addEventListener("click", function () {
-          items.splice(index, 1);
-          save();
-          render();
-        });
-
-        li.appendChild(box);
-        li.appendChild(span);
-        li.appendChild(del);
-        list.appendChild(li);
-      })(i);
-    }
-
-    var left = 0;
-    for (var j = 0; j < items.length; j++) {
-      if (!items[j].done) left++;
-    }
-    document.getElementById("count").textContent =
-      "전체 " + items.length + "개 · 남은 것 " + left + "개";
+    renderCount();
   }
 
-  // 추가
-  document.getElementById("form").addEventListener("submit", function (e) {
+  formEl.addEventListener("submit", (e) => {
     e.preventDefault();
-    var input = document.getElementById("input");
-    var text = input.value.trim();
+    const text = inputEl.value.trim().slice(0, 60);
     if (text === "") return;
 
-    items.push({ text: text, done: false });
-    save();
-    render();
-
-    input.value = "";
-    input.focus();
+    inputEl.value = "";
+    inputEl.focus();
+    addItem(text);
   });
 
-  load();
-  render();
+  // 실시간 구독: 다른 창이나 Table Editor에서 바뀌면 바로 다시 읽음
+  supabase
+    .channel("shop_items-changes")
+    .on("postgres_changes", { event: "*", schema: "public", table: TABLE }, loadItems)
+    .subscribe();
+
+  loadItems();
 </script>
 
 </body>
